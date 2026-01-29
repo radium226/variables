@@ -73,7 +73,10 @@ def app(
 def encrypt(context: Context, file_path: Path, override_suffix: str, no_override: bool) -> None:
     backend = cast(Backend, context.obj.backend)
 
-    variables = load_variables(file_path, no_override=no_override, override_suffix=override_suffix)
+    variables = load_variables(
+        file_path, 
+        override_suffix=None if no_override else override_suffix,    
+    )
     variables = encrypt_variables(backend, variables)
     dump_variables(variables, file_path)
 
@@ -87,7 +90,10 @@ def encrypt(context: Context, file_path: Path, override_suffix: str, no_override
 def decrypt(context: Context, file_path: Path, override_suffix: str, no_override: bool) -> None:
     backend = cast(Backend, context.obj.backend)
 
-    variables = load_variables(file_path, no_override=no_override, override_suffix=override_suffix)
+    variables = load_variables(
+        file_path, 
+        override_suffix=None if no_override else override_suffix
+    )
     variables = decrypt_variables(backend, variables)
     dump_variables(variables, file_path)
 
@@ -134,14 +140,21 @@ def exec(
             if optional_prefix is None and auto_prefixes:
                 optional_prefix = file_path.stem.upper()
 
-            variables = load_variables(file_path, no_override=no_override, override_suffix=override_suffix)
+            variables = load_variables(
+                file_path, 
+                override_suffix=None if no_override else override_suffix,
+            )
             variables = variables.with_prefix(prefix) if (prefix := optional_prefix) is not None else variables
             variables = decrypt_variables(backend, variables)
             yield from variables
 
     variables = Variables(yield_variables())
 
-    execute_with_variables(command, variables)
+    execute_with_variables(
+        command, 
+        variables,
+        override_suffix=override_suffix,    
+    )
 
 
 
@@ -168,9 +181,17 @@ def exec(
 def export(context: Context, file_path: Path, target: ExportTarget, config: dict[str, str], override_suffix: str, no_override: bool) -> None:
     backend = cast(Backend, context.obj.backend)
 
-    variables = load_variables(file_path, no_override=no_override, override_suffix=override_suffix)
+    variables = load_variables(
+        file_path, 
+        override_suffix=None if no_override else override_suffix,
+    )
     variables = decrypt_variables(backend, variables)
-    output = export_variables(variables, target, config)
+    output = export_variables(
+        variables, 
+        target, 
+        config,
+        override_suffix=None if no_override else override_suffix,
+    )
     print(output)
 
 
@@ -214,7 +235,10 @@ def set(
         variable_value = sys.stdin.read()
 
     # Load existing variables
-    variables = load_variables(file_path, no_override=no_override, override_suffix=override_suffix)
+    variables = load_variables(
+        file_path, 
+        override_suffix=None if no_override else override_suffix,
+    )
 
     # Set the variable
     variables = set_variable(
@@ -273,7 +297,10 @@ def migrate(
     assert to_factory is not None, f"Destination backend '{to_backend_name}' not found. Available backends: {[f.name for f in factories]}"
     to_config = to_factory.parse_config(to_backend_config)
 
-    variables = load_variables(file_path, no_override=no_override, override_suffix=override_suffix)
+    variables = load_variables(
+        file_path, 
+        override_suffix=None if no_override else override_suffix,
+    )
     variables = decrypt_variables(from_backend, variables)
 
     with to_factory.create_backend(to_config) as to_backend:
@@ -290,7 +317,10 @@ def migrate(
 def check(context: Context, file_path: Path, override_suffix: str, no_override: bool) -> None:
     backend = cast(Backend, context.obj.backend)
 
-    variables = load_variables(file_path, no_override=no_override, override_suffix=override_suffix)
+    variables = load_variables(
+        file_path, 
+        override_suffix=None if no_override else override_suffix,
+    )
     try:
         decrypt_variables(backend, variables, raise_when_not_encrypted=True)
     except VariableNotEncryptedError as e:

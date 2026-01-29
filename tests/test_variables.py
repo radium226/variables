@@ -26,13 +26,19 @@ from radium226.variables.backends.dummy import Dummy
 @pytest.fixture
 def decrypted_variables() -> Variables:
     file_path = Path(__file__).parent / "samples" / "decrypted.yaml"
-    return load_variables(file_path)
+    return load_variables(
+        file_path,
+        override_suffix=None,
+    )
 
 
 @pytest.fixture
 def encrypted_variables() -> Variables:
     file_path = Path(__file__).parent / "samples" / "encrypted.yaml"
-    return load_variables(file_path)
+    return load_variables(
+        file_path,
+        override_suffix=None,
+    )
 
 
 @pytest.fixture
@@ -48,26 +54,32 @@ def test_encrypt_and_decrypt(backend: Backend, decrypted_variables: Variables) -
         variables = encrypt_variables(backend, variables)
         for variable in variables:
             if variable.visibility == VariableVisibility.SECRET:
-                assert variable.value.startswith("encrypted:")
+                assert all(variable_value.startswith("encrypted:") for variable_value in variable.values.values())
             else:
-                assert not variable.value.startswith("encrypted:")
+                assert not any(variable_value.startswith("encrypted:") for variable_value in variable.values.values())
             
     
     for _ in range(5):  # Test idempotency
         logger.debug("Decrypting variables...")
         variables = decrypt_variables(backend, variables)
         for variable in variables:
-            assert not variable.value.startswith("encrypted:")
-            decrypted_variable = decrypted_variables.by_name(variable.name)
-            assert decrypted_variable is not None
-            assert variable.value == decrypted_variable.value
+            for override_suffix in variable.override_suffixes + [None]:
+                variable_value = variable.value(override_suffix=override_suffix)
+                assert variable_value is not None
+                assert not variable_value.startswith("encrypted:")
+                decrypted_variable = decrypted_variables.by_name(variable.name)
+                assert decrypted_variable is not None
+                decrypted_variable_value = decrypted_variable.value(override_suffix=override_suffix)
+                assert decrypted_variable_value is not None
+                assert variable_value == decrypted_variable_value
 
 def test_execute_with(decrypted_variables: Variables) -> None:
     process = execute_with_variables(
-        variables=decrypted_variables,
-        command=["python", "-c", "import os; print(os.getenv('FOO')); print(os.getenv('BAR')); print(os.getenv('CONFIG'))"],
+        ["python", "-c", "import os; print(os.getenv('FOO')); print(os.getenv('BAR')); print(os.getenv('CONFIG'))"],
+        decrypted_variables,
+        override_suffix=None,
         capture_output=True,
-        text=True
+        text=True,
     )
 
     stdout = process.stdout
@@ -80,8 +92,9 @@ def test_execute_with(decrypted_variables: Variables) -> None:
 
 def test_execute_with_interpolated_command(decrypted_variables: Variables) -> None:
     process = execute_with_variables(
-        variables=decrypted_variables,
-        command=["python", "-c", "import os; print(os.getenv('FOO')); print(os.getenv('BAR')); print('{{ CONFIG }}'); print('WIN!' if os.getenv('CONFIG') is None else 'LOSE!')"],
+        ["python", "-c", "import os; print(os.getenv('FOO')); print(os.getenv('BAR')); print('{{ CONFIG }}'); print('WIN!' if os.getenv('CONFIG') is None else 'LOSE!')"],
+        decrypted_variables,
+        override_suffix=None,
         capture_output=True,
         text=True
     )
@@ -98,7 +111,7 @@ def test_execute_with_interpolated_command(decrypted_variables: Variables) -> No
 def test_set_variable_creates_new_with_defaults() -> None:
     """Test creating a new variable with default visibility (plain) and type (text)."""
     variables = Variables([
-        Variable(name="EXISTING", value="old_value", visibility=VariableVisibility.PLAIN, type=VariableType.TEXT)
+        Variable(name="EXISTING", values={None: "old_value"}, visibility=VariableVisibility.PLAIN, type=VariableType.TEXT)
     ])
 
     result = set_variable(variables, name="NEW_VAR", value="new_value")
@@ -109,20 +122,20 @@ def test_set_variable_creates_new_with_defaults() -> None:
     # New variable should exist with defaults
     new_var = result.by_name("NEW_VAR")
     assert new_var is not None
-    assert new_var.value == "new_value"
+    assert new_var.value() == "new_value"
     assert new_var.visibility == VariableVisibility.PLAIN
     assert new_var.type == VariableType.TEXT
 
     # Existing variable should be unchanged
     existing_var = result.by_name("EXISTING")
     assert existing_var is not None
-    assert existing_var.value == "old_value"
+    assert existing_var.value() == "old_value"
 
 
 def test_set_variable_updates_existing_value_only() -> None:
     """Test updating an existing variable's value while preserving its properties."""
     variables = Variables([
-        Variable(name="MY_VAR", value="old_value", visibility=VariableVisibility.SECRET, type=VariableType.FILE)
+        Variable(name="MY_VAR", values={None: "old_value"}, visibility=VariableVisibility.SECRET, type=VariableType.FILE)
     ])
 
     result = set_variable(variables, name="MY_VAR", value="new_value")
@@ -133,7 +146,7 @@ def test_set_variable_updates_existing_value_only() -> None:
     # Variable should have new value but same properties
     updated_var = result.by_name("MY_VAR")
     assert updated_var is not None
-    assert updated_var.value == "new_value"
+    assert updated_var.value() == "new_value"
     assert updated_var.visibility == VariableVisibility.SECRET
     assert updated_var.type == VariableType.FILE
 
@@ -141,7 +154,7 @@ def test_set_variable_updates_existing_value_only() -> None:
 def test_set_variable_with_explicit_visibility_and_type() -> None:
     """Test creating/updating with explicit visibility and type."""
     variables = Variables([
-        Variable(name="EXISTING", value="old_value", visibility=VariableVisibility.PLAIN, type=VariableType.TEXT)
+        Variable(name="EXISTING", values={None: "old_value"}, visibility=VariableVisibility.PLAIN, type=VariableType.TEXT)
     ])
 
     # Create new variable with explicit properties
@@ -155,7 +168,7 @@ def test_set_variable_with_explicit_visibility_and_type() -> None:
 
     new_var = result.by_name("NEW_SECRET")
     assert new_var is not None
-    assert new_var.value == "secret_value"
+    assert new_var.value() == "secret_value"
     assert new_var.visibility == VariableVisibility.SECRET
     assert new_var.type == VariableType.FILE
 
@@ -170,7 +183,7 @@ def test_set_variable_with_explicit_visibility_and_type() -> None:
 
     updated_var = result.by_name("EXISTING")
     assert updated_var is not None
-    assert updated_var.value == "new_value"
+    assert updated_var.value() == "new_value"
     assert updated_var.visibility == VariableVisibility.SECRET
     assert updated_var.type == VariableType.FILE
 
@@ -185,7 +198,7 @@ def test_cli_set_command() -> None:
         
         # Create initial variables file
         initial_vars = Variables([
-            Variable(name="EXISTING", value="old_value", visibility=VariableVisibility.PLAIN, type=VariableType.TEXT)
+            Variable(name="EXISTING", values={None: "old_value"}, visibility=VariableVisibility.PLAIN, type=VariableType.TEXT)
         ])
         dump_variables(initial_vars, variables_file)
 
@@ -206,7 +219,7 @@ def test_cli_set_command() -> None:
 
         new_var = updated_vars.by_name("NEW_VAR")
         assert new_var is not None
-        assert new_var.value == "new_value"
+        assert new_var.value() == "new_value"
         assert new_var.visibility == VariableVisibility.PLAIN
         assert new_var.type == VariableType.TEXT
 
@@ -241,7 +254,7 @@ def test_cli_set_command_with_stdin() -> None:
 
         password_var = updated_vars.by_name("PASSWORD")
         assert password_var is not None
-        assert password_var.value == secret_value
+        assert password_var.value() == secret_value
         assert password_var.visibility == VariableVisibility.PLAIN
         assert password_var.type == VariableType.TEXT
 
@@ -279,13 +292,15 @@ def test_cli_set_command_auto_encrypts_secrets(backend: Backend) -> None:
         assert api_key_var is not None
         assert api_key_var.visibility == VariableVisibility.SECRET
         # Should be encrypted (starts with "encrypted:")
-        assert api_key_var.value.startswith("encrypted:"), f"Expected encrypted value, got: {api_key_var.value}"
+        variable_value = api_key_var.value()
+        assert variable_value is not None
+        assert variable_value.startswith("encrypted:"), f"Expected encrypted value, got: {api_key_var.value()}"
 
         # Verify we can decrypt it back to the original value
         decrypted_vars = decrypt_variables(backend, updated_vars)
         decrypted_var = decrypted_vars.by_name("API_KEY")
         assert decrypted_var is not None
-        assert decrypted_var.value == secret_value
+        assert decrypted_var.value() == secret_value
 
 
 def test_cli_check_command_passes_when_encrypted(backend: Backend) -> None:
@@ -298,8 +313,8 @@ def test_cli_check_command_passes_when_encrypted(backend: Backend) -> None:
 
         # Create variables with encrypted secret
         initial_vars = Variables([
-            Variable(name="PLAIN_VAR", value="plain_value", visibility=VariableVisibility.PLAIN, type=VariableType.TEXT),
-            Variable(name="SECRET_VAR", value="secret_value", visibility=VariableVisibility.SECRET, type=VariableType.TEXT),
+            Variable(name="PLAIN_VAR", values={None: "plain_value"}, visibility=VariableVisibility.PLAIN, type=VariableType.TEXT),
+            Variable(name="SECRET_VAR", values={None: "secret_value"}, visibility=VariableVisibility.SECRET, type=VariableType.TEXT),
         ])
         # Encrypt the variables
         encrypted_vars = encrypt_variables(backend, initial_vars)
@@ -325,8 +340,8 @@ def test_cli_check_command_fails_when_not_encrypted() -> None:
 
         # Create variables with unencrypted secret
         initial_vars = Variables([
-            Variable(name="PLAIN_VAR", value="plain_value", visibility=VariableVisibility.PLAIN, type=VariableType.TEXT),
-            Variable(name="SECRET_VAR", value="unencrypted_secret", visibility=VariableVisibility.SECRET, type=VariableType.TEXT),
+            Variable(name="PLAIN_VAR", values={None: "plain_value"}, visibility=VariableVisibility.PLAIN, type=VariableType.TEXT),
+            Variable(name="SECRET_VAR", values={None: "unencrypted_secret"}, visibility=VariableVisibility.SECRET, type=VariableType.TEXT),
         ])
         dump_variables(initial_vars, variables_file)
 
@@ -345,24 +360,24 @@ def test_cli_check_command_fails_when_not_encrypted() -> None:
 def test_merge_variables_with_none() -> None:
     """Test that merge_variables returns base when override is None."""
     base = Variables([
-        Variable(name="FOO", value="foo", visibility=VariableVisibility.PLAIN, type=VariableType.TEXT)
+        Variable(name="FOO", values={None: "foo"}, visibility=VariableVisibility.PLAIN, type=VariableType.TEXT)
     ])
 
     result = merge_variables(base, None)
 
     assert len(result) == 1
     assert result.by_name("FOO") is not None
-    assert result.by_name("FOO").value == "foo"  # type: ignore
+    assert result.by_name("FOO").value() == "foo"  # type: ignore
 
 
 def test_merge_variables_override_replaces() -> None:
     """Test that merge_variables replaces variables with the same name."""
     base = Variables([
-        Variable(name="FOO", value="base_foo", visibility=VariableVisibility.PLAIN, type=VariableType.TEXT),
-        Variable(name="BAR", value="base_bar", visibility=VariableVisibility.PLAIN, type=VariableType.TEXT),
+        Variable(name="FOO", values={None: "base_foo"}, visibility=VariableVisibility.PLAIN, type=VariableType.TEXT),
+        Variable(name="BAR", values={None: "base_bar"}, visibility=VariableVisibility.PLAIN, type=VariableType.TEXT),
     ])
     override = Variables([
-        Variable(name="FOO", value="override_foo", visibility=VariableVisibility.SECRET, type=VariableType.FILE),
+        Variable(name="FOO", values={None: "override_foo"}, visibility=VariableVisibility.SECRET, type=VariableType.FILE),
     ])
 
     result = merge_variables(base, override)
@@ -370,22 +385,22 @@ def test_merge_variables_override_replaces() -> None:
     assert len(result) == 2
     foo_var = result.by_name("FOO")
     assert foo_var is not None
-    assert foo_var.value == "override_foo"
+    assert foo_var.value() == "override_foo"
     assert foo_var.visibility == VariableVisibility.SECRET
     assert foo_var.type == VariableType.FILE
 
     bar_var = result.by_name("BAR")
     assert bar_var is not None
-    assert bar_var.value == "base_bar"
+    assert bar_var.value() == "base_bar"
 
 
 def test_merge_variables_adds_new() -> None:
     """Test that merge_variables adds variables only in override."""
     base = Variables([
-        Variable(name="FOO", value="foo", visibility=VariableVisibility.PLAIN, type=VariableType.TEXT),
+        Variable(name="FOO", values={None: "foo"}, visibility=VariableVisibility.PLAIN, type=VariableType.TEXT),
     ])
     override = Variables([
-        Variable(name="BAZ", value="baz", visibility=VariableVisibility.PLAIN, type=VariableType.TEXT),
+        Variable(name="BAZ", values={None: "baz"}, visibility=VariableVisibility.PLAIN, type=VariableType.TEXT),
     ])
 
     result = merge_variables(base, override)
@@ -395,81 +410,271 @@ def test_merge_variables_adds_new() -> None:
     assert result.by_name("BAZ") is not None
 
 
-def test_load_variables_with_override() -> None:
-    """Test that load_variables loads override file when it exists."""
+def test_load_variables_with_override_file() -> None:
+    """Test loading variables when an override file exists alongside the base file."""
     with tempfile.TemporaryDirectory() as tmpdir:
         tmpdir_path = Path(tmpdir)
         base_file = tmpdir_path / "variables.yaml"
         override_file = tmpdir_path / "variables.local.yaml"
 
-        # Create base file
-        base_vars = Variables([
-            Variable(name="FOO", value="base_foo", visibility=VariableVisibility.PLAIN, type=VariableType.TEXT),
-            Variable(name="BAR", value="base_bar", visibility=VariableVisibility.PLAIN, type=VariableType.TEXT),
-        ])
-        dump_variables(base_vars, base_file)
+        base_file.write_text(
+            "---\nvariables:\n"
+            "- name: FOO\n  value: base_foo\n  visibility: plain\n  type: text\n"
+            "- name: BAR\n  value: base_bar\n  visibility: plain\n  type: text\n"
+        )
+        override_file.write_text(
+            "---\nvariables:\n"
+            "- name: FOO\n  value: override_foo\n  visibility: plain\n  type: text\n"
+        )
 
-        # Create override file
-        override_vars = Variables([
-            Variable(name="FOO", value="override_foo", visibility=VariableVisibility.PLAIN, type=VariableType.TEXT),
-        ])
-        dump_variables(override_vars, override_file)
+        variables = load_variables(base_file, override_suffix="local")
 
-        # Load with override (default)
-        result = load_variables(base_file)
+        # FOO should have both base and override values
+        foo = variables.by_name("FOO")
+        assert foo is not None
+        assert foo.value() == "base_foo"
+        assert foo.value(override_suffix="local") == "override_foo"
 
-        assert len(result) == 2
-        assert result.by_name("FOO").value == "override_foo"  # type: ignore
-        assert result.by_name("BAR").value == "base_bar"  # type: ignore
+        # BAR should only have the base value
+        bar = variables.by_name("BAR")
+        assert bar is not None
+        assert bar.value() == "base_bar"
+        # No override key exists, but value() falls back to base
+        assert "local" not in bar.override_suffixes
 
 
-def test_load_variables_no_override() -> None:
-    """Test that load_variables ignores override file when no_override=True."""
+def test_load_variables_without_override_file() -> None:
+    """Test loading variables when no override file exists (should not fail)."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmpdir_path = Path(tmpdir)
+        base_file = tmpdir_path / "variables.yaml"
+
+        base_file.write_text(
+            "---\nvariables:\n"
+            "- name: FOO\n  value: base_foo\n  visibility: plain\n  type: text\n"
+        )
+
+        variables = load_variables(base_file, override_suffix="local")
+
+        assert len(variables) == 1
+        foo = variables.by_name("FOO")
+        assert foo is not None
+        assert foo.value() == "base_foo"
+
+
+def test_load_variables_no_override_suffix() -> None:
+    """Test loading variables with override_suffix=None skips override files entirely."""
     with tempfile.TemporaryDirectory() as tmpdir:
         tmpdir_path = Path(tmpdir)
         base_file = tmpdir_path / "variables.yaml"
         override_file = tmpdir_path / "variables.local.yaml"
 
-        # Create base file
-        base_vars = Variables([
-            Variable(name="FOO", value="base_foo", visibility=VariableVisibility.PLAIN, type=VariableType.TEXT),
-        ])
-        dump_variables(base_vars, base_file)
+        base_file.write_text(
+            "---\nvariables:\n"
+            "- name: FOO\n  value: base_foo\n  visibility: plain\n  type: text\n"
+        )
+        override_file.write_text(
+            "---\nvariables:\n"
+            "- name: FOO\n  value: override_foo\n  visibility: plain\n  type: text\n"
+        )
 
-        # Create override file
-        override_vars = Variables([
-            Variable(name="FOO", value="override_foo", visibility=VariableVisibility.PLAIN, type=VariableType.TEXT),
-        ])
-        dump_variables(override_vars, override_file)
+        variables = load_variables(base_file, override_suffix=None)
 
-        # Load with no_override=True
-        result = load_variables(base_file, no_override=True)
-
-        assert len(result) == 1
-        assert result.by_name("FOO").value == "base_foo"  # type: ignore
+        foo = variables.by_name("FOO")
+        assert foo is not None
+        assert foo.value() == "base_foo"
+        # No override was loaded, so no override suffix should be present
+        assert "local" not in foo.override_suffixes
 
 
-def test_load_variables_custom_override_suffix() -> None:
-    """Test that load_variables uses custom override suffix."""
+def test_dump_variables_writes_override_files() -> None:
+    """Test that dump_variables writes base and override values to separate files."""
     with tempfile.TemporaryDirectory() as tmpdir:
         tmpdir_path = Path(tmpdir)
         base_file = tmpdir_path / "variables.yaml"
-        override_file = tmpdir_path / "variables.dev.yaml"
 
-        # Create base file
-        base_vars = Variables([
-            Variable(name="FOO", value="base_foo", visibility=VariableVisibility.PLAIN, type=VariableType.TEXT),
+        variables = Variables([
+            Variable(name="FOO", values={None: "base_foo", "local": "override_foo"}, visibility=VariableVisibility.PLAIN, type=VariableType.TEXT),
+            Variable(name="BAR", values={None: "base_bar"}, visibility=VariableVisibility.PLAIN, type=VariableType.TEXT),
         ])
-        dump_variables(base_vars, base_file)
 
-        # Create override file with custom suffix
-        override_vars = Variables([
-            Variable(name="FOO", value="dev_foo", visibility=VariableVisibility.PLAIN, type=VariableType.TEXT),
+        dump_variables(variables, base_file)
+
+        # Base file should exist with both variables (base values)
+        assert base_file.exists()
+        # Override file should exist with only FOO (the overridden one)
+        override_file = tmpdir_path / "variables.local.yaml"
+        assert override_file.exists()
+
+        # Reload and verify base
+        base_only = load_variables(base_file, override_suffix=None)
+        assert len(base_only) == 2
+        assert base_only.by_name("FOO") is not None
+        assert base_only.by_name("FOO").value() == "base_foo"  # type: ignore
+        assert base_only.by_name("BAR") is not None
+        assert base_only.by_name("BAR").value() == "base_bar"  # type: ignore
+
+        # Reload with override and verify merge
+        merged = load_variables(base_file, override_suffix="local")
+        foo = merged.by_name("FOO")
+        assert foo is not None
+        assert foo.value() == "base_foo"
+        assert foo.value(override_suffix="local") == "override_foo"
+
+
+def test_dump_and_load_round_trip() -> None:
+    """Test that dumping and reloading variables preserves all values including overrides."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmpdir_path = Path(tmpdir)
+        base_file = tmpdir_path / "variables.yaml"
+
+        original = Variables([
+            Variable(name="DB_URL", values={None: "postgres://prod", "local": "postgres://localhost"}, visibility=VariableVisibility.PLAIN, type=VariableType.TEXT),
+            Variable(name="API_KEY", values={None: "prod_key", "local": "dev_key"}, visibility=VariableVisibility.SECRET, type=VariableType.TEXT),
+            Variable(name="ONLY_BASE", values={None: "base_only"}, visibility=VariableVisibility.PLAIN, type=VariableType.TEXT),
         ])
-        dump_variables(override_vars, override_file)
 
-        # Load with custom override suffix
-        result = load_variables(base_file, no_override=False, override_suffix="dev")
+        dump_variables(original, base_file)
+        reloaded = load_variables(base_file, override_suffix="local")
 
-        assert len(result) == 1
-        assert result.by_name("FOO").value == "dev_foo"  # type: ignore
+        assert len(reloaded) == 3
+
+        db = reloaded.by_name("DB_URL")
+        assert db is not None
+        assert db.value() == "postgres://prod"
+        assert db.value(override_suffix="local") == "postgres://localhost"
+
+        api = reloaded.by_name("API_KEY")
+        assert api is not None
+        assert api.value() == "prod_key"
+        assert api.value(override_suffix="local") == "dev_key"
+        assert api.visibility == VariableVisibility.SECRET
+
+        only_base = reloaded.by_name("ONLY_BASE")
+        assert only_base is not None
+        assert only_base.value() == "base_only"
+        # No override key exists for this variable
+        assert "local" not in only_base.override_suffixes
+
+
+def test_encrypt_decrypt_with_overrides(backend: Backend) -> None:
+    """Test that encrypt/decrypt operates on both base and override values."""
+    variables = Variables([
+        Variable(name="SECRET", values={None: "base_secret", "local": "local_secret"}, visibility=VariableVisibility.SECRET, type=VariableType.TEXT),
+        Variable(name="PLAIN", values={None: "base_plain", "local": "local_plain"}, visibility=VariableVisibility.PLAIN, type=VariableType.TEXT),
+    ])
+
+    encrypted = encrypt_variables(backend, variables)
+
+    # Secret values should be encrypted for both base and override
+    secret = encrypted.by_name("SECRET")
+    assert secret is not None
+    assert secret.values[None].startswith("encrypted:")
+    assert secret.values["local"].startswith("encrypted:")
+
+    # Plain values should remain unencrypted
+    plain = encrypted.by_name("PLAIN")
+    assert plain is not None
+    assert not plain.values[None].startswith("encrypted:")
+    assert not plain.values["local"].startswith("encrypted:")
+
+    # Decrypt and verify round-trip
+    decrypted = decrypt_variables(backend, encrypted)
+    secret_dec = decrypted.by_name("SECRET")
+    assert secret_dec is not None
+    assert secret_dec.value() == "base_secret"
+    assert secret_dec.value(override_suffix="local") == "local_secret"
+
+
+def test_execute_with_override_values() -> None:
+    """Test that execute_with_variables uses the override value when override_suffix is given."""
+    variables = Variables([
+        Variable(name="DB_HOST", values={None: "prod-db", "local": "localhost"}, visibility=VariableVisibility.PLAIN, type=VariableType.TEXT),
+    ])
+
+    # Execute with override_suffix="local" — should use "localhost"
+    process = execute_with_variables(
+        ["python", "-c", "import os; print(os.getenv('DB_HOST'))"],
+        variables,
+        override_suffix="local",
+        capture_output=True,
+        text=True,
+    )
+    assert "localhost" in process.stdout
+
+    # Execute with override_suffix=None — should use "prod-db"
+    process = execute_with_variables(
+        ["python", "-c", "import os; print(os.getenv('DB_HOST'))"],
+        variables,
+        override_suffix=None,
+        capture_output=True,
+        text=True,
+    )
+    assert "prod-db" in process.stdout
+
+
+def test_dump_does_not_write_override_file_when_no_overrides() -> None:
+    """Test that dump_variables does not create an override file when no variables have overrides."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmpdir_path = Path(tmpdir)
+        base_file = tmpdir_path / "variables.yaml"
+
+        variables = Variables([
+            Variable(name="FOO", values={None: "foo"}, visibility=VariableVisibility.PLAIN, type=VariableType.TEXT),
+        ])
+
+        dump_variables(variables, base_file)
+
+        assert base_file.exists()
+        override_file = tmpdir_path / "variables.local.yaml"
+        assert not override_file.exists()
+
+
+def test_load_override_with_custom_suffix() -> None:
+    """Test loading overrides with a non-default suffix (e.g. 'dev')."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmpdir_path = Path(tmpdir)
+        base_file = tmpdir_path / "variables.yaml"
+        dev_file = tmpdir_path / "variables.dev.yaml"
+
+        base_file.write_text(
+            "---\nvariables:\n"
+            "- name: FOO\n  value: prod_val\n  visibility: plain\n  type: text\n"
+        )
+        dev_file.write_text(
+            "---\nvariables:\n"
+            "- name: FOO\n  value: dev_val\n  visibility: plain\n  type: text\n"
+        )
+
+        variables = load_variables(base_file, override_suffix="dev")
+
+        foo = variables.by_name("FOO")
+        assert foo is not None
+        assert foo.value() == "prod_val"
+        assert foo.value(override_suffix="dev") == "dev_val"
+
+
+def test_override_only_variable_in_override_file() -> None:
+    """Test that a variable present only in the override file is loaded."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmpdir_path = Path(tmpdir)
+        base_file = tmpdir_path / "variables.yaml"
+        override_file = tmpdir_path / "variables.local.yaml"
+
+        base_file.write_text(
+            "---\nvariables:\n"
+            "- name: FOO\n  value: foo\n  visibility: plain\n  type: text\n"
+        )
+        override_file.write_text(
+            "---\nvariables:\n"
+            "- name: EXTRA\n  value: extra_val\n  visibility: plain\n  type: text\n"
+        )
+
+        variables = load_variables(base_file, override_suffix="local")
+
+        assert len(variables) == 2
+        extra = variables.by_name("EXTRA")
+        assert extra is not None
+        assert extra.value(override_suffix="local") == "extra_val"
+        # Base value should be None since it only exists in override
+        assert extra.values.get(None) is None

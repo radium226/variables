@@ -1,5 +1,5 @@
-from dataclasses import dataclass, replace
-from typing import TypeAlias
+from dataclasses import dataclass, replace, field
+from typing import TypeAlias, overload, Callable
 from enum import StrEnum, auto
 from pathlib import Path
 
@@ -14,6 +14,8 @@ VariableValue: TypeAlias = str
 
 
 VariablePrefix: TypeAlias = str
+
+OverrideSuffix: TypeAlias = str
 
 
 
@@ -32,19 +34,54 @@ class VariableType(StrEnum):
 @dataclass(frozen=True, eq=True)
 class Variable():
     name: VariableName
-    value: VariableValue
-    visibility: VariableVisibility
+    values: dict[OverrideSuffix | None, VariableValue] = field(default_factory=dict)
+    visibility: VariableVisibility = VariableVisibility.PLAIN
     prefix: VariablePrefix | None = None
     type: VariableType = VariableType.TEXT
 
-    def with_value(self, value: VariableValue) -> "Variable":
-        return replace(self, value=value)
+    @property
+    def override_suffixes(self) -> list[OverrideSuffix]:
+        return [override_suffix for override_suffix in self.values.keys() if override_suffix is not None]
+
+    def value(self, *, override_suffix: OverrideSuffix | None = None) -> VariableValue | None:
+        return self.values.get(override_suffix) or self.values.get(None)
+
+
+    @overload
+    def with_value(self, value: VariableValue, /) -> "Variable": ...
+
+
+    @overload
+    def with_value(self, value: VariableValue, /, *, override_suffix: OverrideSuffix) -> "Variable": ...
+
+    def with_value(self, value: VariableValue, /, *, override_suffix: OverrideSuffix | None = None) -> "Variable":
+        return replace(self, values={
+            **self.values,    
+            override_suffix: value 
+        })
     
+    def with_visibility(self, visibility: VariableVisibility) -> "Variable":
+        return replace(self, visibility=visibility)
+    
+    def with_type(self, type: VariableType) -> "Variable":
+        return replace(self, type=type)
+
     def with_prefix(self, prefix: VariablePrefix) -> "Variable":
         return replace(self, prefix=prefix)
     
     def without_prefix(self) -> "Variable":
         return replace(self, prefix=None)
+    
+    def map_values(self, func: Callable[[VariableValue, OverrideSuffix | None], VariableValue]) -> "Variable":
+        return replace(self, values={
+            override_suffix: func(value, override_suffix) for override_suffix, value in self.values.items()
+        })
+
+    def merge_values(self, values: dict[OverrideSuffix | None, VariableValue]) -> "Variable":
+        return replace(self, values={
+            **self.values,
+            **values,
+        })
 
 
 
@@ -56,20 +93,41 @@ class Variables(list[Variable]):
     def without_prefix(self) -> "Variables":
         return Variables([variable.without_prefix() for variable in self])
     
-    def to_dict(self) -> dict[VariableName, VariableValue]:
+    def to_dict(self, override_suffix: OverrideSuffix | None = None) -> dict[VariableName, VariableValue]:
 
         def variable_name(variable: Variable) -> VariableName:
             if variable.prefix is not None:
                 return f"{variable.prefix}_{variable.name}"
             return variable.name
 
-        return {variable_name(variable): variable.value for variable in self}
+        return {
+            variable_name(variable): variable_value 
+            for variable in self
+            if (variable_value := variable.values.get(override_suffix)) is not None
+        }
     
     def by_name(self, name: VariableName) -> Variable | None:
         for variable in self:
             if variable.name == name:
                 return variable
         return None
+    
+    def map(self, func: Callable[[Variable], Variable]) -> "Variables":
+        return Variables([func(variable) for variable in self])
+    
+    def update(self, new_variable: Variable) -> "Variables":
+        if self.by_name(new_variable.name) is None:
+            return Variables(self + [new_variable])
+        else:
+            return self.map(lambda variable: new_variable if variable.name == new_variable.name else variable)
+        
+    @property
+    def override_suffixes(self) -> list[OverrideSuffix]:
+        return list({override_suffix for variable in self for override_suffix in variable.override_suffixes})
+    
+    @property
+    def names(self) -> list[VariableName]:
+        return [variable.name for variable in self]
 
 
 OptionalPrefixAndFilePath = tuple[VariablePrefix | None, Path]

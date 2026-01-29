@@ -24,7 +24,7 @@ uv run pytest ./tests
 
 # Run single test
 uv run pytest tests/test_variables.py::test_encrypt_and_decrypt
-uv run pytest tests/test_backends.py::test_backend
+uv run pytest tests/test_backends.py::test_backend[age-keypair]
 ```
 
 ### Ticket Management
@@ -42,14 +42,14 @@ mise run close-ticket
 
 The project uses a **Service Provider Interface (SPI)** pattern for encryption backends via Python entry points. Backends are discovered dynamically at runtime.
 
-**Entry Point Registration** (pyproject.toml:66):
+**Entry Point Registration** (pyproject.toml):
 ```toml
 [project.entry-points."radium226.variables.backend"]
 dummy = "radium226.variables.backends.dummy"
 age = "radium226.variables.backends.age"
 ```
 
-**Backend Discovery** (spi.py:54):
+**Backend Discovery** (spi.py):
 - `list_factories()` discovers backends via `entry_points(group="radium226.variables.backend")`
 - Each backend module must export: `parse_config(dict[str, str]) -> Config` and `create_backend(Config) -> ContextManager[Backend]`
 - The `Backend` protocol requires: `encrypt_value(bytes) -> bytes` and `decrypt_value(bytes) -> bytes`
@@ -62,25 +62,28 @@ age = "radium226.variables.backends.age"
 
 ### Variable Processing Pipeline
 
-**Storage Format** (variables.py:29):
-- Encrypted values prefixed with `"encrypted:"` followed by base64-encoded ciphertext
+**Storage Format**:
+- Encrypted values prefixed with `"encrypted:"` followed by base64-encoded ciphertext (see `ENCRYPTION_PREFIX` in variables.py)
 - Variables stored as YAML with fields: `name`, `value`, `visibility` (plain/secret), `type` (text/file)
 
-**Command Execution Flow** (variables.py:213):
-1. Load variables from YAML file(s)
+**Override Files**:
+- When loading `secrets.yaml`, the tool looks for `secrets.{suffix}.yaml` (default suffix: `local`) and merges overridden values
+- `merge_variables()` in variables.py handles per-suffix merging via `Variable.merge_values()`
+- Each `Variable` stores values as `dict[OverrideSuffix | None, VariableValue]` — `None` key is the base value, string keys are override values
+- `dump_variables()` writes separate files: base variables to the main file, overrides to `{stem}.{suffix}.yaml`
+- Override loading controlled by `--override-suffix` / `-s` (default: `"local"`) and `--no-override` flags
+
+**Command Execution Flow** (`execute_with_variables()` in variables.py):
+1. Load variables from YAML file(s), including override files
 2. Decrypt variables marked as `visibility: secret`
 3. For `type: file` variables, write value to temp file and set env var to file path
 4. Interpolate command arguments using Jinja2 templates (variables in `{{ }}`)
 5. Variables used in interpolation removed from environment, others passed as env vars
 6. Execute command with combined environment
 
-**Example**: `variables exec -v secrets.yaml -- cat {{ CONFIG_FILE }}`
-- If `CONFIG_FILE` is type=file, creates temp file with content, interpolates path into command
-- If `API_KEY` exists but not used in command, passed as environment variable
-
 ### Click CLI Architecture
 
-**Context Management** (app.py:50-63):
+**Context Management** (app.py):
 - Root `@group()` command initializes backend in `context.obj.backend`
 - Backend created using `context.with_resource()` for proper lifecycle management
 - Subcommands receive backend via `@pass_context`
@@ -91,6 +94,7 @@ age = "radium226.variables.backends.age"
 - `exec -v <files> -- <command>`: Execute command with decrypted variables
 - `export -t <target> <file>`: Export to kubectl manifests (`kubectl`) or bash env (`bash`)
 - `set -v <file> <name> <value>`: Set/update variable (auto-encrypts if visibility=secret)
+- `dump <file>`: Dump variables (writes back to file, separating base and override values)
 
 ### Type System
 
@@ -98,27 +102,23 @@ age = "radium226.variables.backends.age"
 - Use `TypeAlias` from `typing` module (not `type` keyword from 3.13+)
 - Generic classes use `Generic[T]` with separate `TypeVar` declaration
 - Union types can use `|` syntax (available since 3.10)
+- `StrEnum` used for enumerations (`Visibility`, `Type`, `ExportTarget`)
 
-**Strict Type Checking** (pyproject.toml:35):
+**Strict Type Checking** (pyproject.toml):
 - mypy configured with strict settings: `disallow_untyped_defs=true`, `warn_return_any=true`
 - All functions must have type annotations
-- Use `@overload` for functions with multiple signatures (see variables.py:33-39)
+- Use `@overload` for functions with multiple signatures (see `Variable.with_value()` in types.py)
 
 ### Test Structure
 
-**Parametrized Backend Testing** (test_backends.py:36):
+**Parametrized Backend Testing** (test_backends.py):
 - Backends tested via pytest parametrization with indirect fixtures
-- Add new backends to `@pytest.mark.parametrize` list
+- Current backends: `age-keypair`, `age-passphrase`, `dummy`
 - All backends must pass encryption round-trip test
 
-**Running Individual Tests**:
-```bash
-# Specific backend
-uv run pytest tests/test_backends.py::test_backend[age-keypair]
-
-# All tests for a file
-uv run pytest tests/test_variables.py -v
-```
+**Test Samples** (tests/samples/):
+- `decrypted.yaml` / `encrypted.yaml` — round-trip test fixtures
+- `age.key` — age keypair for test encryption
 
 ## Python Version
 
