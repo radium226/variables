@@ -21,6 +21,7 @@ from radium226.variables import (
 )
 
 from radium226.variables.backends.dummy import Dummy
+from radium226.variables.types import mask_value
 
 
 @pytest.fixture
@@ -714,3 +715,31 @@ def test_override_only_variable_in_override_file() -> None:
         assert extra.value(override_suffix="local") == "extra_val"
         # Base value should be None since it only exists in override
         assert extra.values.get(None) is None
+
+
+def test_mask_value() -> None:
+    assert mask_value("abcdef") == "a****f"
+    assert mask_value("ab") == "**"
+    assert mask_value("a") == "*"
+
+
+def test_no_secret_leak_in_logs() -> None:
+    secret_value = "super-secret-password"
+    variables = Variables([
+        Variable(name="API_KEY", values={None: secret_value}, visibility=VariableVisibility.SECRET, type=VariableType.TEXT),
+        Variable(name="HOST", values={None: "localhost"}, visibility=VariableVisibility.PLAIN, type=VariableType.TEXT),
+    ])
+
+    log_records: list[str] = []
+    logger.add(log_records.append, level="DEBUG", format="{message}")
+
+    execute_with_variables(
+        ["python", "-c", "pass"],
+        variables,
+        override_suffix=None,
+        capture_output=True,
+    )
+
+    all_logs = "\n".join(log_records)
+    assert secret_value not in all_logs
+    assert "localhost" in all_logs

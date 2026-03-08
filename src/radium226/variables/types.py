@@ -4,6 +4,12 @@ from enum import StrEnum, auto
 from pathlib import Path
 
 
+def mask_value(value: str) -> str:
+    if len(value) <= 2:
+        return "*" * len(value)
+    return f"{value[0]}{'*' * (len(value) - 2)}{value[-1]}"
+
+
 
 VariableName: TypeAlias = str
 
@@ -66,12 +72,16 @@ class Variable():
     def with_type(self, type: VariableType) -> "Variable":
         return replace(self, type=type)
 
+    def __repr__(self) -> str:
+        values = {k: mask_value(v) if self.visibility == VariableVisibility.SECRET else v for k, v in self.values.items()}
+        return f"Variable(name={self.name!r}, values={values!r}, visibility={self.visibility!r}, prefix={self.prefix!r}, type={self.type!r})"
+
     def with_prefix(self, prefix: VariablePrefix) -> "Variable":
         return replace(self, prefix=prefix)
-    
+
     def without_prefix(self) -> "Variable":
         return replace(self, prefix=None)
-    
+
     def map_values(self, func: Callable[[VariableValue, OverrideSuffix | None], VariableValue]) -> "Variable":
         return replace(self, values={
             override_suffix: func(value, override_suffix) for override_suffix, value in self.values.items()

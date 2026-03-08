@@ -23,7 +23,7 @@ from .types import (
 )
 
 from .files import create_temp_file
-from .types import VariableName, VariableValue
+from .types import VariableName, VariableValue, mask_value
 from .spi import Backend
 
 
@@ -267,6 +267,7 @@ def export_variables(variables: Variables, target: ExportTarget, config: dict[st
 
 def execute_with_variables(command: Command, variables: Variables, /, *, override_suffix: OverrideSuffix | None, **kwargs: Any) -> CompletedProcess:
     variable_values_by_name: dict[str, str] = {}
+    secret_variable_names: set[str] = set()
     exit_stack = ExitStack()
     try:
         for variable in variables:
@@ -277,6 +278,8 @@ def execute_with_variables(command: Command, variables: Variables, /, *, overrid
                     continue
 
                 variable_name = variable.name if variable.prefix is None else f"{variable.prefix}_{variable.name}"
+                if variable.visibility == VariableVisibility.SECRET:
+                    secret_variable_names.add(variable_name)
                 match variable.type:
                     case VariableType.FILE:
                         temp_file_path = exit_stack.enter_context(create_temp_file(variable_value))
@@ -286,10 +289,13 @@ def execute_with_variables(command: Command, variables: Variables, /, *, overrid
                     case VariableType.TEXT:
                         variable_values_by_name[variable_name] = variable_value
 
-        
+
         command, variable_values_by_name = _interpolate_command(command, variable_values_by_name)
 
-        logger.debug(f"{variable_values_by_name=}")
+        logger.debug(
+            "variable_values_by_name={variable_values_by_name}",
+            variable_values_by_name={variable_name: mask_value(variable_value) if variable_name in secret_variable_names else variable_value for variable_name, variable_value in variable_values_by_name.items()},
+        )
 
 
         env = {
