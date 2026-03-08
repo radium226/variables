@@ -7,6 +7,23 @@ description: Manage the tickets of of the project
 
 ## Instructions
 
+### Listing Tickets
+
+When the user wants to see open tickets:
+
+1. Run the command: `hut todo ticket list -t ~radium226/variables`
+2. This will fetch and display all open tickets from SourceHut
+
+Example:
+```bash
+hut todo ticket list -t ~radium226/variables
+```
+
+You can also filter by status:
+```bash
+hut todo ticket list -t ~radium226/variables -s closed
+```
+
 ### Opening a Ticket
 
 When the user wants to create a new ticket:
