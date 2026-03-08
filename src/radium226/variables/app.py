@@ -21,6 +21,7 @@ from .variables import (
     export_variables,
     set_variable,
     encrypt_variable,
+    find_variables_file,
 )
 
 from .spi import (
@@ -79,14 +80,15 @@ def app(
 @app.command()
 @option("--override-suffix", "-s", "override_suffix", type=str, default="local")
 @option("--no-override", "no_override", is_flag=True, default=False)
-@argument("file_path", type=Path, required=True)
+@argument("file_path", type=Path, required=False, default=None)
 @pass_context
-def encrypt(context: Context, file_path: Path, override_suffix: str, no_override: bool) -> None:
+def encrypt(context: Context, file_path: Path | None, override_suffix: str, no_override: bool) -> None:
     backend = cast(Backend, context.obj.backend)
+    file_path = file_path or find_variables_file()
 
     variables = load_variables(
-        file_path, 
-        override_suffix=None if no_override else override_suffix,    
+        file_path,
+        override_suffix=None if no_override else override_suffix,
     )
     variables = encrypt_variables(backend, variables)
     dump_variables(variables, file_path)
@@ -96,13 +98,14 @@ def encrypt(context: Context, file_path: Path, override_suffix: str, no_override
 @app.command()
 @option("--override-suffix", "-s", "override_suffix", type=str, default="local")
 @option("--no-override", "no_override", is_flag=True, default=False)
-@argument("file_path", type=Path, required=True)
+@argument("file_path", type=Path, required=False, default=None)
 @pass_context
-def decrypt(context: Context, file_path: Path, override_suffix: str, no_override: bool) -> None:
+def decrypt(context: Context, file_path: Path | None, override_suffix: str, no_override: bool) -> None:
     backend = cast(Backend, context.obj.backend)
+    file_path = file_path or find_variables_file()
 
     variables = load_variables(
-        file_path, 
+        file_path,
         override_suffix=None if no_override else override_suffix
     )
     variables = decrypt_variables(backend, variables)
@@ -159,6 +162,9 @@ def exec(
             variables = decrypt_variables(backend, variables)
             yield from variables
 
+    if not optional_prefixes_and_file_paths:
+        optional_prefixes_and_file_paths = [(None, find_variables_file())]
+
     variables = Variables(yield_variables())
 
     execute_with_variables(
@@ -187,13 +193,14 @@ def exec(
 )
 @option("--override-suffix", "-s", "override_suffix", type=str, default="local")
 @option("--no-override", "no_override", is_flag=True, default=False)
-@argument("file_path", type=Path, required=True)
+@argument("file_path", type=Path, required=False, default=None)
 @pass_context
-def export(context: Context, file_path: Path, target: ExportTarget, config: dict[str, str], override_suffix: str, no_override: bool) -> None:
+def export(context: Context, file_path: Path | None, target: ExportTarget, config: dict[str, str], override_suffix: str, no_override: bool) -> None:
     backend = cast(Backend, context.obj.backend)
+    file_path = file_path or find_variables_file()
 
     variables = load_variables(
-        file_path, 
+        file_path,
         override_suffix=None if no_override else override_suffix,
     )
     variables = decrypt_variables(backend, variables)
@@ -212,7 +219,8 @@ def export(context: Context, file_path: Path, target: ExportTarget, config: dict
     "-v",
     "file_path",
     type=Path,
-    required=True,
+    required=False,
+    default=None,
 )
 @option(
     "--visibility",
@@ -232,7 +240,7 @@ def export(context: Context, file_path: Path, target: ExportTarget, config: dict
 @pass_context
 def set(
     context: Context,
-    file_path: Path,
+    file_path: Path | None,
     variable_name: str,
     variable_value: str,
     visibility: VariableVisibility | None,
@@ -241,6 +249,7 @@ def set(
     no_override: bool,
 ) -> None:
     backend = cast(Backend, context.obj.backend)
+    file_path = file_path or find_variables_file()
     # Read from stdin if value is "-"
     if variable_value == "-":
         variable_value = sys.stdin.read()
@@ -291,17 +300,18 @@ def set(
 )
 @option("--override-suffix", "-s", "override_suffix", type=str, default="local")
 @option("--no-override", "no_override", is_flag=True, default=False)
-@argument("file_path", type=Path, required=True)
+@argument("file_path", type=Path, required=False, default=None)
 @pass_context
 def migrate(
     context: Context,
-    file_path: Path,
+    file_path: Path | None,
     to_backend_name: str,
     to_backend_config: dict[str, str],
     override_suffix: str,
     no_override: bool,
 ) -> None:
     from_backend = cast(Backend, context.obj.backend)
+    file_path = file_path or find_variables_file()
 
     factories = list_factories()
     to_factory = next((f for f in factories if f.name == to_backend_name), None)
@@ -323,10 +333,11 @@ def migrate(
 @app.command()
 @option("--override-suffix", "-s", "override_suffix", type=str, default="local")
 @option("--no-override", "no_override", is_flag=True, default=False)
-@argument("file_path", type=Path, required=True)
+@argument("file_path", type=Path, required=False, default=None)
 @pass_context
-def check(context: Context, file_path: Path, override_suffix: str, no_override: bool) -> None:
+def check(context: Context, file_path: Path | None, override_suffix: str, no_override: bool) -> None:
     backend = cast(Backend, context.obj.backend)
+    file_path = file_path or find_variables_file()
 
     variables = load_variables(
         file_path, 

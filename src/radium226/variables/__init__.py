@@ -19,6 +19,7 @@ from .variables import (
     execute_with_variables,
     set_variable,
     merge_variables,
+    find_variables_file,
 )
 
 from .spi import Backend
@@ -43,5 +44,6 @@ __all__ = [
     "execute_with_variables",
     "set_variable",
     "merge_variables",
+    "find_variables_file",
     "Backend",
 ]

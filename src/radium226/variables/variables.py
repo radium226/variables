@@ -30,6 +30,22 @@ from .spi import Backend
 
 ENCRYPTION_PREFIX = "encrypted:"
 
+DEFAULT_VARIABLES_FILE_NAME = "variables.yaml"
+
+
+def find_variables_file() -> Path:
+    folder_path = Path.cwd()
+    while True:
+        if (file_path := folder_path / DEFAULT_VARIABLES_FILE_NAME).exists():
+            return file_path
+
+        if (folder_path / ".git").exists():
+            break
+
+        folder_path = folder_path.parent
+
+    return Path.cwd() / DEFAULT_VARIABLES_FILE_NAME
+
 
 
 def merge_variables(base_variables: Variables, overriden_variables: Variables | None) -> Variables:

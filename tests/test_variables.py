@@ -22,6 +22,7 @@ from radium226.variables import (
 
 from radium226.variables.backends.dummy import Dummy
 from radium226.variables.types import mask_value
+from radium226.variables.variables import find_variables_file
 
 
 @pytest.fixture
@@ -743,3 +744,36 @@ def test_no_secret_leak_in_logs() -> None:
     all_logs = "\n".join(log_records)
     assert secret_value not in all_logs
     assert "localhost" in all_logs
+
+
+def test_find_variables_file_in_current_dir(monkeypatch: pytest.MonkeyPatch) -> None:
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmpdir_path = Path(tmpdir)
+        (tmpdir_path / ".git").mkdir()
+        variables_file = tmpdir_path / "variables.yaml"
+        variables_file.touch()
+
+        monkeypatch.chdir(tmpdir_path)
+        assert find_variables_file() == variables_file
+
+
+def test_find_variables_file_in_parent_dir(monkeypatch: pytest.MonkeyPatch) -> None:
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmpdir_path = Path(tmpdir)
+        (tmpdir_path / ".git").mkdir()
+        variables_file = tmpdir_path / "variables.yaml"
+        variables_file.touch()
+        subdir = tmpdir_path / "subdir"
+        subdir.mkdir()
+
+        monkeypatch.chdir(subdir)
+        assert find_variables_file() == variables_file
+
+
+def test_find_variables_file_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmpdir_path = Path(tmpdir)
+        (tmpdir_path / ".git").mkdir()
+
+        monkeypatch.chdir(tmpdir_path)
+        assert find_variables_file() == tmpdir_path / "variables.yaml"
