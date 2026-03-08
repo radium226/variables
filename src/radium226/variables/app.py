@@ -1,4 +1,4 @@
-from click import option, Context, pass_context, argument, UNPROCESSED, group
+from click import option, Context, pass_context, argument, UNPROCESSED, group, Choice
 from loguru import logger
 from typing import Generator, cast
 from types import SimpleNamespace
@@ -46,13 +46,24 @@ from .spi import (
     type=KEY_VALUE,
     callback=to_dict,
 )
+@option(
+    "--log-level",
+    "-l",
+    "log_level",
+    type=Choice(["TRACE", "DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"], case_sensitive=False),
+    default="WARNING",
+    show_default=True,
+)
 @pass_context
 def app(
-    context: Context, 
-    backend_name: str, 
+    context: Context,
+    backend_name: str,
     backend_config: dict[str, str],
+    log_level: str,
     # optional_prefixes_and_variables_file_paths: list[OptionalPrefixAndVariableFilePath],
 ) -> None:
+    logger.remove()
+    logger.add(sys.stderr, level=log_level.upper())
     logger.debug("App started! ")
     context.obj = SimpleNamespace()
     

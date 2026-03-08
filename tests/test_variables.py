@@ -654,6 +654,42 @@ def test_load_override_with_custom_suffix() -> None:
         assert foo.value(override_suffix="dev") == "dev_val"
 
 
+def test_cli_log_level_option() -> None:
+    """Test that --log-level controls loguru output."""
+    runner = CliRunner()
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmpdir_path = Path(tmpdir)
+        variables_file = tmpdir_path / "variables.yaml"
+        dump_variables(Variables([]), variables_file)
+
+        result_debug = runner.invoke(app, [
+            "-b", "dummy",
+            "--log-level", "DEBUG",
+            "encrypt",
+            str(variables_file),
+        ])
+        assert result_debug.exit_code == 0
+        assert "DEBUG" in result_debug.output
+
+        result_warning = runner.invoke(app, [
+            "-b", "dummy",
+            "--log-level", "WARNING",
+            "encrypt",
+            str(variables_file),
+        ])
+        assert result_warning.exit_code == 0
+        assert "DEBUG" not in result_warning.output
+
+        result_invalid = runner.invoke(app, [
+            "-b", "dummy",
+            "--log-level", "INVALID",
+            "encrypt",
+            str(variables_file),
+        ])
+        assert result_invalid.exit_code != 0
+
+
 def test_override_only_variable_in_override_file() -> None:
     """Test that a variable present only in the override file is loaded."""
     with tempfile.TemporaryDirectory() as tmpdir:
