@@ -3,6 +3,7 @@ from loguru import logger
 from typing import Generator, cast
 from types import SimpleNamespace
 from pathlib import Path
+from subprocess import CalledProcessError
 import sys
 
 from .types import OptionalPrefixAndFilePath, Variable, Variables, Command, ExportTarget, VariableVisibility, VariableType, VariableNotEncryptedError
@@ -167,11 +168,14 @@ def exec(
 
     variables = Variables(yield_variables())
 
-    execute_with_variables(
-        command, 
-        variables,
-        override_suffix=override_suffix,    
-    )
+    try:
+        execute_with_variables(
+            command,
+            variables,
+            override_suffix=override_suffix,
+        )
+    except CalledProcessError as error:
+        raise SystemExit(error.returncode) from error
 
 
 
