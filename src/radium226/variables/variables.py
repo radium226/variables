@@ -10,6 +10,7 @@ from io import StringIO
 from jinja2 import Environment
 from jinja2.meta import find_undeclared_variables
 from textwrap import dedent
+from urllib.parse import quote
 
 from .types import (
     Variable,
@@ -19,6 +20,7 @@ from .types import (
     VariableType,
     ExportTarget,
     VariableNotEncryptedError,
+    CircularVariableReferenceError,
     OverrideSuffix,
 )
 
@@ -201,6 +203,18 @@ def dump_variables(variables: Variables, base_file_path: Path) -> None:
     
 
 def export_variables(variables: Variables, target: ExportTarget, config: dict[str, str], override_suffix: OverrideSuffix | None) -> str:
+    def display_name(variable: Variable) -> str:
+        return variable.name if variable.prefix is None else f"{variable.prefix}_{variable.name}"
+
+    rendered_values_by_name = render_variable_values({
+        display_name(variable): variable_value
+        for variable in variables
+        if (variable_value := variable.value(override_suffix=override_suffix)) is not None
+    })
+
+    def rendered_value(variable: Variable) -> str | None:
+        return rendered_values_by_name.get(display_name(variable))
+
     match target:
         case ExportTarget.KUBECTL:
             variables_for_secret: list[Variable] = []
@@ -224,7 +238,7 @@ def export_variables(variables: Variables, target: ExportTarget, config: dict[st
                 "data": {
                     variable.name: variable_value
                     for variable in variables_for_configmap
-                    if (variable_value := variable.value(override_suffix=override_suffix)) is not None
+                    if (variable_value := rendered_value(variable)) is not None
                 },
             }
 
@@ -238,7 +252,7 @@ def export_variables(variables: Variables, target: ExportTarget, config: dict[st
                 "data": {
                     variable.name: b64encode(variable_value.encode("utf-8")).decode("utf-8")
                     for variable in variables_for_secret
-                    if (variable_value := variable.value(override_suffix=override_suffix)) is not None
+                    if (variable_value := rendered_value(variable)) is not None
                 },
             }
 
@@ -252,7 +266,7 @@ def export_variables(variables: Variables, target: ExportTarget, config: dict[st
         case ExportTarget.BASH:
             lines = []
             for variable in variables:
-                if (variable_value := variable.value(override_suffix=override_suffix)) is not None:
+                if (variable_value := rendered_value(variable)) is not None:
                     variable_value = b64encode(variable_value.encode("utf-8")).decode("utf-8")
                     match variable.type:
                         case VariableType.FILE:
@@ -286,6 +300,8 @@ def execute_with_variables(command: Command, variables: Variables, /, *, overrid
     secret_variable_names: set[str] = set()
     exit_stack = ExitStack()
     try:
+        raw_values_by_name: dict[str, str] = {}
+        variables_by_name: dict[str, Variable] = {}
         for variable in variables:
             variable_value = variable.value(override_suffix=override_suffix)
             if variable_value is not None:
@@ -296,14 +312,21 @@ def execute_with_variables(command: Command, variables: Variables, /, *, overrid
                 variable_name = variable.name if variable.prefix is None else f"{variable.prefix}_{variable.name}"
                 if variable.visibility == VariableVisibility.SECRET:
                     secret_variable_names.add(variable_name)
-                match variable.type:
-                    case VariableType.FILE:
-                        temp_file_path = exit_stack.enter_context(create_temp_file(variable_value))
-                        logger.debug("Writing variable {variable_name!r} to temporary file {temp_file_path}", variable_name=variable_name, temp_file_path=temp_file_path)
-                        variable_values_by_name[variable_name] = str(temp_file_path)
+                raw_values_by_name[variable_name] = variable_value
+                variables_by_name[variable_name] = variable
 
-                    case VariableType.TEXT:
-                        variable_values_by_name[variable_name] = variable_value
+        rendered_values_by_name = render_variable_values(raw_values_by_name)
+
+        for variable_name, variable in variables_by_name.items():
+            variable_value = rendered_values_by_name[variable_name]
+            match variable.type:
+                case VariableType.FILE:
+                    temp_file_path = exit_stack.enter_context(create_temp_file(variable_value))
+                    logger.debug("Writing variable {variable_name!r} to temporary file {temp_file_path}", variable_name=variable_name, temp_file_path=temp_file_path)
+                    variable_values_by_name[variable_name] = str(temp_file_path)
+
+                case VariableType.TEXT:
+                    variable_values_by_name[variable_name] = variable_value
 
 
         command, variable_values_by_name = _interpolate_command(command, variable_values_by_name)
@@ -385,8 +408,58 @@ def set_variable(
 
     
 
-def _interpolate_command(command: Command, variable_values_by_name: dict[str, str]) -> tuple[Command, dict[str, str]]:
+def _url_encode(value: str) -> str:
+    return quote(str(value), safe="")
+
+
+def _create_environment() -> Environment:
     environment = Environment()
+    environment.filters["url_encode"] = _url_encode
+    return environment
+
+
+def render_variable_values(raw_values_by_name: dict[str, str]) -> dict[str, str]:
+    """
+    Render each variable value as a Jinja template referencing the other variables.
+
+    References are resolved in dependency order so that chained references
+    (A -> B -> C) fully resolve. Circular references raise a
+    ``CircularVariableReferenceError``. Names that are referenced but unknown are
+    left to Jinja's default (rendered as an empty string).
+    """
+    environment = _create_environment()
+
+    dependencies_by_name: dict[str, set[str]] = {
+        name: find_undeclared_variables(environment.parse(value)) & raw_values_by_name.keys()
+        for name, value in raw_values_by_name.items()
+    }
+
+    rendered_values_by_name: dict[str, str] = {}
+    visiting: list[str] = []
+
+    def resolve(name: str) -> None:
+        if name in rendered_values_by_name:
+            return
+        if name in visiting:
+            cycle = visiting[visiting.index(name):] + [name]
+            raise CircularVariableReferenceError(cycle)
+
+        visiting.append(name)
+        for dependency in dependencies_by_name[name]:
+            resolve(dependency)
+        visiting.pop()
+
+        template = environment.from_string(raw_values_by_name[name])
+        rendered_values_by_name[name] = template.render(**rendered_values_by_name)
+
+    for name in raw_values_by_name:
+        resolve(name)
+
+    return rendered_values_by_name
+
+
+def _interpolate_command(command: Command, variable_values_by_name: dict[str, str]) -> tuple[Command, dict[str, str]]:
+    environment = _create_environment()
     asts = [environment.parse(arg) for arg in command]
     code_types = [environment.compile(ast, name="<command>", filename="<command>") for ast in asts]
     templates = [environment.template_class.from_code(environment, code_type, environment.globals) for code_type in code_types]

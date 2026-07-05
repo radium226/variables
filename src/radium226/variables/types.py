@@ -165,3 +165,9 @@ class VariableNotEncryptedError(Exception):
     def __init__(self, variable_name: VariableName) -> None:
         self.variable_name = variable_name
         super().__init__(f"Variable {variable_name!r} is not encrypted")
+
+
+class CircularVariableReferenceError(Exception):
+    def __init__(self, cycle: list[VariableName]) -> None:
+        self.cycle = cycle
+        super().__init__(f"Circular reference between variables: {' -> '.join(cycle)}")

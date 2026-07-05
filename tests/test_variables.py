@@ -1,5 +1,6 @@
 import pytest
 from pathlib import Path
+from base64 import b64encode
 from loguru import logger
 from click.testing import CliRunner
 import tempfile
@@ -13,6 +14,10 @@ from radium226.variables import (
     VariableVisibility,
     VariableType,
     execute_with_variables,
+    export_variables,
+    render_variable_values,
+    ExportTarget,
+    CircularVariableReferenceError,
     set_variable,
     merge_variables,
     app,
@@ -108,6 +113,137 @@ def test_execute_with_interpolated_command(decrypted_variables: Variables) -> No
     assert "bar" in stdout
     assert "/tmp" in stdout
     assert "WIN!" in stdout
+
+
+def test_execute_with_value_referencing_another_variable() -> None:
+    variables = Variables([
+        Variable(name="HOST", values={None: "example.com"}),
+        Variable(name="URL", values={None: "https://{{ HOST }}/api"}),
+    ])
+
+    process = execute_with_variables(
+        ["python", "-c", "import os; print(os.getenv('URL'))"],
+        variables,
+        override_suffix=None,
+        capture_output=True,
+        text=True,
+    )
+
+    assert "https://example.com/api" in process.stdout
+
+
+def test_execute_with_chained_value_references() -> None:
+    variables = Variables([
+        Variable(name="A", values={None: "a"}),
+        Variable(name="B", values={None: "{{ A }}b"}),
+        Variable(name="C", values={None: "{{ B }}c"}),
+    ])
+
+    process = execute_with_variables(
+        ["python", "-c", "import os; print(os.getenv('C'))"],
+        variables,
+        override_suffix=None,
+        capture_output=True,
+        text=True,
+    )
+
+    assert "abc" in process.stdout
+
+
+def test_circular_value_reference_raises() -> None:
+    variables = Variables([
+        Variable(name="A", values={None: "{{ B }}"}),
+        Variable(name="B", values={None: "{{ A }}"}),
+    ])
+
+    with pytest.raises(CircularVariableReferenceError):
+        execute_with_variables(
+            ["python", "-c", "pass"],
+            variables,
+            override_suffix=None,
+            capture_output=True,
+            text=True,
+        )
+
+
+def test_url_encode_filter_in_value() -> None:
+    variables = Variables([
+        Variable(name="PASSWORD", values={None: "p@ss/w:rd"}),
+        Variable(name="DSN", values={None: "postgres://user:{{ PASSWORD | url_encode }}@host"}),
+    ])
+
+    process = execute_with_variables(
+        ["python", "-c", "import os; print(os.getenv('DSN'))"],
+        variables,
+        override_suffix=None,
+        capture_output=True,
+        text=True,
+    )
+
+    assert "postgres://user:p%40ss%2Fw%3Ard@host" in process.stdout
+
+
+def test_url_encode_filter_in_command() -> None:
+    variables = Variables([
+        Variable(name="PASSWORD", values={None: "p@ss/w:rd"}),
+    ])
+
+    process = execute_with_variables(
+        ["python", "-c", "print('{{ PASSWORD | url_encode }}')"],
+        variables,
+        override_suffix=None,
+        capture_output=True,
+        text=True,
+    )
+
+    assert "p%40ss%2Fw%3Ard" in process.stdout
+
+
+def test_plain_value_can_reference_secret(backend: Backend) -> None:
+    variables = Variables([
+        Variable(name="PASSWORD", values={None: "secret"}, visibility=VariableVisibility.SECRET),
+        Variable(name="DSN", values={None: "postgres://user:{{ PASSWORD }}@host"}),
+    ])
+    variables = encrypt_variables(backend, variables)
+    variables = decrypt_variables(backend, variables)
+
+    process = execute_with_variables(
+        ["python", "-c", "import os; print(os.getenv('DSN'))"],
+        variables,
+        override_suffix=None,
+        capture_output=True,
+        text=True,
+    )
+
+    assert "postgres://user:secret@host" in process.stdout
+
+
+def test_export_bash_renders_value_templates() -> None:
+    variables = Variables([
+        Variable(name="HOST", values={None: "example.com"}),
+        Variable(name="URL", values={None: "https://{{ HOST }}/api"}),
+    ])
+
+    output = export_variables(variables, ExportTarget.BASH, {}, override_suffix=None)
+
+    assert "{{" not in output
+    assert b64encode(b"https://example.com/api").decode("utf-8") in output
+
+
+def test_export_kubectl_renders_value_templates() -> None:
+    variables = Variables([
+        Variable(name="HOST", values={None: "example.com"}),
+        Variable(name="URL", values={None: "https://{{ HOST }}/api"}),
+    ])
+
+    output = export_variables(variables, ExportTarget.KUBECTL, {}, override_suffix=None)
+
+    assert "{{" not in output
+    assert "https://example.com/api" in output
+
+
+def test_render_variable_values_passes_through_plain_values() -> None:
+    assert render_variable_values({"FOO": "foo", "BAR": "bar"}) == {"FOO": "foo", "BAR": "bar"}
 
 
 def test_set_variable_creates_new_with_defaults() -> None:

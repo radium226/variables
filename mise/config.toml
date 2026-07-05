@@ -1,4 +1,5 @@
 [tools]
+usage = "latest"
 # Add your project tools here
 # Examples:
 # node = "20"
