@@ -255,6 +255,18 @@ def test_filter_by_name_keeps_only_matching_variables() -> None:
     assert filtered.names == ["DB_HOST", "DB_PORT"]
 
 
+def test_exclude_by_name_drops_matching_variables() -> None:
+    variables = Variables([
+        Variable(name="DB_HOST", values={None: "localhost"}),
+        Variable(name="DB_PORT", values={None: "5432"}),
+        Variable(name="API_KEY", values={None: "abc"}),
+    ])
+
+    filtered = variables.exclude_by_name(re.compile(r"^DB_"))
+
+    assert filtered.names == ["API_KEY"]
+
+
 def test_render_variable_values_passes_through_plain_values() -> None:
     assert render_variable_values({"FOO": "foo", "BAR": "bar"}) == {"FOO": "foo", "BAR": "bar"}
 
@@ -366,6 +378,35 @@ def test_cli_export_command_with_include() -> None:
         assert "DB_HOST" in result.output
         assert "DB_PORT" in result.output
         assert "API_KEY" not in result.output
+
+
+def test_cli_export_command_with_exclude() -> None:
+    """Test the CLI export command skips variables matching the --exclude regexp."""
+    runner = CliRunner()
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmpdir_path = Path(tmpdir)
+        variables_file = tmpdir_path / "variables.yaml"
+
+        initial_vars = Variables([
+            Variable(name="DB_HOST", values={None: "localhost"}, visibility=VariableVisibility.PLAIN, type=VariableType.TEXT),
+            Variable(name="DB_PORT", values={None: "5432"}, visibility=VariableVisibility.PLAIN, type=VariableType.TEXT),
+            Variable(name="API_KEY", values={None: "abc"}, visibility=VariableVisibility.PLAIN, type=VariableType.TEXT),
+        ])
+        dump_variables(initial_vars, variables_file)
+
+        result = runner.invoke(app, [
+            "-b", "dummy",
+            "export",
+            "-t", "bash",
+            "-e", "^DB_",
+            str(variables_file),
+        ])
+
+        assert result.exit_code == 0, f"Command failed: {result.output}"
+        assert "DB_HOST" not in result.output
+        assert "DB_PORT" not in result.output
+        assert "API_KEY" in result.output
 
 
 def test_cli_set_command() -> None:

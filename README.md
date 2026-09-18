@@ -87,6 +87,9 @@ variables export -t kubectl -c name=my-app secrets.yaml
 
 # Only export variables whose name matches a regexp
 variables export -t bash -i '^DB_' secrets.yaml
+
+# Skip variables whose name matches a regexp
+variables export -t bash -e '^DB_' secrets.yaml
 ```
 
 #### Set a variable

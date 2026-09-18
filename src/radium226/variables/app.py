@@ -206,11 +206,20 @@ def exec(
     default=None,
     help="Only export variables whose name matches this regular expression.",
 )
+@option(
+    "--exclude",
+    "-e",
+    "exclude",
+    type=REGEXP,
+    required=False,
+    default=None,
+    help="Don't export variables whose name matches this regular expression.",
+)
 @option("--override-suffix", "-s", "override_suffix", type=str, default="local")
 @option("--no-override", "no_override", is_flag=True, default=False)
 @argument("file_path", type=Path, required=False, default=None)
 @pass_context
-def export(context: Context, file_path: Path | None, target: ExportTarget, config: dict[str, str], include: re.Pattern[str] | None, override_suffix: str, no_override: bool) -> None:
+def export(context: Context, file_path: Path | None, target: ExportTarget, config: dict[str, str], include: re.Pattern[str] | None, exclude: re.Pattern[str] | None, override_suffix: str, no_override: bool) -> None:
     backend = cast(Backend, context.obj.backend)
     file_path = file_path or find_variables_file()
 
@@ -220,6 +229,8 @@ def export(context: Context, file_path: Path | None, target: ExportTarget, confi
     )
     if include is not None:
         variables = variables.filter_by_name(include)
+    if exclude is not None:
+        variables = variables.exclude_by_name(exclude)
     variables = decrypt_variables(backend, variables)
     output = export_variables(
         variables, 

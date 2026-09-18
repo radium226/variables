@@ -125,7 +125,10 @@ class Variables(list[Variable]):
 
     def filter_by_name(self, pattern: re.Pattern[str]) -> "Variables":
         return Variables([variable for variable in self if pattern.search(variable.name)])
-    
+
+    def exclude_by_name(self, pattern: re.Pattern[str]) -> "Variables":
+        return Variables([variable for variable in self if not pattern.search(variable.name)])
+
     def map(self, func: Callable[[Variable], Variable]) -> "Variables":
         return Variables([func(variable) for variable in self])
     
