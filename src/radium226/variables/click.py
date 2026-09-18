@@ -1,6 +1,7 @@
 from click import ParamType, Context, Parameter
 from typing import Any
 from pathlib import Path
+import re
 
 from .types import OptionalPrefixAndFilePath, KeyValue
 
@@ -57,6 +58,24 @@ class KeyValueParamType(ParamType):
 
 
 KEY_VALUE = KeyValueParamType()
+
+
+class RegexpParamType(ParamType):
+    name = "regexp"
+
+    def convert(self, value: Any, param: Parameter | None, ctx: Context | None) -> re.Pattern[str]:
+        try:
+            assert isinstance(value, str), f"Expected a string value, got {type(value).__name__}"
+            return re.compile(value)
+        except Exception as e:
+            self.fail(
+                f"{e}",
+                param,
+                ctx,
+            )
+
+
+REGEXP = RegexpParamType()
 
 
 def to_dict(ctx: Context, param: Parameter, value: Any) -> dict[str, str]:

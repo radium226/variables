@@ -2,6 +2,7 @@ from dataclasses import dataclass, replace, field
 from typing import TypeAlias, overload, Callable
 from enum import StrEnum, auto
 from pathlib import Path
+import re
 
 
 def mask_value(value: str) -> str:
@@ -121,6 +122,9 @@ class Variables(list[Variable]):
             if variable.name == name:
                 return variable
         return None
+
+    def filter_by_name(self, pattern: re.Pattern[str]) -> "Variables":
+        return Variables([variable for variable in self if pattern.search(variable.name)])
     
     def map(self, func: Callable[[Variable], Variable]) -> "Variables":
         return Variables([func(variable) for variable in self])

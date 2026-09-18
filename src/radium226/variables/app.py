@@ -4,12 +4,14 @@ from typing import Generator, cast
 from types import SimpleNamespace
 from pathlib import Path
 from subprocess import CalledProcessError
+import re
 import sys
 
 from .types import OptionalPrefixAndFilePath, Variable, Variables, Command, ExportTarget, VariableVisibility, VariableType, VariableNotEncryptedError
 from .click import (
     OPTIONAL_PREFIX_AND_FILE_PATH,
     KEY_VALUE,
+    REGEXP,
     to_list,
     to_dict,
 )
@@ -195,11 +197,20 @@ def exec(
     type=KEY_VALUE,
     callback=to_dict,
 )
+@option(
+    "--include",
+    "-i",
+    "include",
+    type=REGEXP,
+    required=False,
+    default=None,
+    help="Only export variables whose name matches this regular expression.",
+)
 @option("--override-suffix", "-s", "override_suffix", type=str, default="local")
 @option("--no-override", "no_override", is_flag=True, default=False)
 @argument("file_path", type=Path, required=False, default=None)
 @pass_context
-def export(context: Context, file_path: Path | None, target: ExportTarget, config: dict[str, str], override_suffix: str, no_override: bool) -> None:
+def export(context: Context, file_path: Path | None, target: ExportTarget, config: dict[str, str], include: re.Pattern[str] | None, override_suffix: str, no_override: bool) -> None:
     backend = cast(Backend, context.obj.backend)
     file_path = file_path or find_variables_file()
 
@@ -207,6 +218,8 @@ def export(context: Context, file_path: Path | None, target: ExportTarget, confi
         file_path,
         override_suffix=None if no_override else override_suffix,
     )
+    if include is not None:
+        variables = variables.filter_by_name(include)
     variables = decrypt_variables(backend, variables)
     output = export_variables(
         variables, 

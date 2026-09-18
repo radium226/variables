@@ -3,6 +3,7 @@ from pathlib import Path
 from base64 import b64encode
 from loguru import logger
 from click.testing import CliRunner
+import re
 import tempfile
 
 from radium226.variables import (
@@ -242,6 +243,18 @@ def test_export_kubectl_renders_value_templates() -> None:
     assert "https://example.com/api" in output
 
 
+def test_filter_by_name_keeps_only_matching_variables() -> None:
+    variables = Variables([
+        Variable(name="DB_HOST", values={None: "localhost"}),
+        Variable(name="DB_PORT", values={None: "5432"}),
+        Variable(name="API_KEY", values={None: "abc"}),
+    ])
+
+    filtered = variables.filter_by_name(re.compile(r"^DB_"))
+
+    assert filtered.names == ["DB_HOST", "DB_PORT"]
+
+
 def test_render_variable_values_passes_through_plain_values() -> None:
     assert render_variable_values({"FOO": "foo", "BAR": "bar"}) == {"FOO": "foo", "BAR": "bar"}
 
@@ -324,6 +337,35 @@ def test_set_variable_with_explicit_visibility_and_type() -> None:
     assert updated_var.value() == "new_value"
     assert updated_var.visibility == VariableVisibility.SECRET
     assert updated_var.type == VariableType.FILE
+
+
+def test_cli_export_command_with_include() -> None:
+    """Test the CLI export command only exports variables matching the --include regexp."""
+    runner = CliRunner()
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmpdir_path = Path(tmpdir)
+        variables_file = tmpdir_path / "variables.yaml"
+
+        initial_vars = Variables([
+            Variable(name="DB_HOST", values={None: "localhost"}, visibility=VariableVisibility.PLAIN, type=VariableType.TEXT),
+            Variable(name="DB_PORT", values={None: "5432"}, visibility=VariableVisibility.PLAIN, type=VariableType.TEXT),
+            Variable(name="API_KEY", values={None: "abc"}, visibility=VariableVisibility.PLAIN, type=VariableType.TEXT),
+        ])
+        dump_variables(initial_vars, variables_file)
+
+        result = runner.invoke(app, [
+            "-b", "dummy",
+            "export",
+            "-t", "bash",
+            "-i", "^DB_",
+            str(variables_file),
+        ])
+
+        assert result.exit_code == 0, f"Command failed: {result.output}"
+        assert "DB_HOST" in result.output
+        assert "DB_PORT" in result.output
+        assert "API_KEY" not in result.output
 
 
 def test_cli_set_command() -> None:

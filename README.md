@@ -84,6 +84,9 @@ variables export -t bash secrets.yaml
 # Export to Kubernetes ConfigMap / Secret manifests
 variables export -t kubectl secrets.yaml
 variables export -t kubectl -c name=my-app secrets.yaml
+
+# Only export variables whose name matches a regexp
+variables export -t bash -i '^DB_' secrets.yaml
 ```
 
 #### Set a variable
