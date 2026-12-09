@@ -12,6 +12,11 @@ from subprocess import run
 from loguru import logger
 
 
+# Passed explicitly: hut can't infer it from the multi-URL remote and would
+# otherwise prompt for it, which fails without a TTY.
+TRACKER = "~radium226/variables"
+
+
 @command()
 def main():
     process = run(
@@ -31,7 +36,7 @@ def main():
     logger.debug("ticket_id={}", ticket_id)
 
     process = run(
-        ["hut", "todo", "ticket", "show", ticket_id],
+        ["hut", "todo", "ticket", "show", "-t", TRACKER, ticket_id],
         check=True,
         text=True,
         capture_output=True,
@@ -50,11 +55,19 @@ def main():
     run(["git", "push"], check=True)
 
     logger.info("Closing ticket #{}", ticket_id)
-    run(["hut", "todo", "ticket", "update-status", ticket_id, "--status", "RESOLVED"], check=True)
-    
+    run(["hut", "todo", "ticket", "update-status", "-t", TRACKER, ticket_id, "--status", "RESOLVED"], check=True)
+
     logger.info("Deleting branch {}", branch_name)
-    run(["git", "branch", "-d", branch_name], check=True)
-    run(["git", "push", "origin", "--delete", branch_name], check=True)
+    # -D because git doesn't consider a squash-merged branch as merged
+    run(["git", "branch", "-D", branch_name], check=True)
+    process = run(
+        ["git", "ls-remote", "--exit-code", "--heads", "origin", branch_name],
+        capture_output=True,
+    )
+    if process.returncode == 0:
+        run(["git", "push", "origin", "--delete", branch_name], check=True)
+    else:
+        logger.info("Branch {} doesn't exist on origin, skipping remote deletion", branch_name)
 
 
 if __name__ == "__main__":

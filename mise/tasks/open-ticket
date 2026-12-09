@@ -13,6 +13,11 @@ from subprocess import run
 import sys
 
 
+# Passed explicitly: hut can't infer it from the multi-URL remote and would
+# otherwise prompt for it, which fails without a TTY.
+TRACKER = "~radium226/variables"
+
+
 def slugify(text):
     """Convert text to a slug suitable for branch names."""
     text = text.lower()
@@ -26,7 +31,7 @@ def slugify(text):
 def main(title: str):
     logger.debug("Creating ticket with title: {}", title)
     process = run(
-        ["hut", "todo", "ticket", "create"],
+        ["hut", "todo", "ticket", "create", "-t", TRACKER],
         check=True,
         text=True,
         capture_output=True,
