@@ -996,3 +996,39 @@ def test_find_variables_file_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
 
         monkeypatch.chdir(tmpdir_path)
         assert find_variables_file() == tmpdir_path / "variables.yaml"
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--help"],
+        ["encrypt", "--help"],
+        ["decrypt", "--help"],
+        ["exec", "--help"],
+        ["export", "--help"],
+        ["set", "--help"],
+        ["migrate", "--help"],
+        ["check", "--help"],
+    ],
+)
+def test_help_without_key(args: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / ".git").mkdir()
+    monkeypatch.chdir(tmp_path)
+    for env_var in ["VARIABLES_AGE_KEY_PAIR", "VARIABLES_KEY_PAIR", "VARIABLES_PASSPHRASE"]:
+        monkeypatch.delenv(env_var, raising=False)
+
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 0, result.output
+    assert "Usage:" in result.output
+
+
+def test_set_plain_variable_without_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / ".git").mkdir()
+    monkeypatch.chdir(tmp_path)
+    for env_var in ["VARIABLES_AGE_KEY_PAIR", "VARIABLES_KEY_PAIR", "VARIABLES_PASSPHRASE"]:
+        monkeypatch.delenv(env_var, raising=False)
+    file_path = tmp_path / "variables.yaml"
+    file_path.write_text("variables: []\n")
+
+    result = CliRunner().invoke(app, ["set", "-v", str(file_path), "--visibility", "plain", "FOO", "bar"])
+    assert result.exit_code == 0, result.output
+    assert "FOO" in file_path.read_text()

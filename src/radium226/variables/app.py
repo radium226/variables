@@ -69,15 +69,26 @@ def app(
     logger.remove()
     logger.add(sys.stderr, level=log_level.upper())
     logger.debug("App started! ")
-    context.obj = SimpleNamespace()
-    
-    factories = list_factories()
-    factory = next((f for f in factories if f.name == backend_name), None)
-    assert factory is not None, f"Backend '{backend_name}' not found. Available backends: {[f.name for f in factories]}"
-    config = factory.parse_config(backend_config)
-    context.obj.backend = context.with_resource(factory.create_backend(config))
-    
-        
+    # The backend is created lazily (see get_backend()) so that commands which
+    # don't need it (like --help) work without any key or passphrase
+    context.obj = SimpleNamespace(
+        backend_name=backend_name,
+        backend_config=backend_config,
+        backend=None,
+    )
+
+
+def get_backend(context: Context) -> Backend:
+    root_context = context.find_root()
+    if root_context.obj.backend is None:
+        backend_name = cast(str, root_context.obj.backend_name)
+        factories = list_factories()
+        factory = next((f for f in factories if f.name == backend_name), None)
+        assert factory is not None, f"Backend '{backend_name}' not found. Available backends: {[f.name for f in factories]}"
+        config = factory.parse_config(root_context.obj.backend_config)
+        root_context.obj.backend = root_context.with_resource(factory.create_backend(config))
+    return cast(Backend, root_context.obj.backend)
+
 
 
 @app.command()
@@ -86,7 +97,7 @@ def app(
 @argument("file_path", type=Path, required=False, default=None)
 @pass_context
 def encrypt(context: Context, file_path: Path | None, override_suffix: str, no_override: bool) -> None:
-    backend = cast(Backend, context.obj.backend)
+    backend = get_backend(context)
     file_path = file_path or find_variables_file()
 
     variables = load_variables(
@@ -104,7 +115,7 @@ def encrypt(context: Context, file_path: Path | None, override_suffix: str, no_o
 @argument("file_path", type=Path, required=False, default=None)
 @pass_context
 def decrypt(context: Context, file_path: Path | None, override_suffix: str, no_override: bool) -> None:
-    backend = cast(Backend, context.obj.backend)
+    backend = get_backend(context)
     file_path = file_path or find_variables_file()
 
     variables = load_variables(
@@ -150,7 +161,7 @@ def exec(
     override_suffix: str,
     no_override: bool,
 ) -> None:
-    backend = cast(Backend, context.obj.backend)
+    backend = get_backend(context)
 
     def yield_variables() -> Generator[Variable, None, None]:
         for optional_prefix, file_path in optional_prefixes_and_file_paths:
@@ -220,7 +231,7 @@ def exec(
 @argument("file_path", type=Path, required=False, default=None)
 @pass_context
 def export(context: Context, file_path: Path | None, target: ExportTarget, config: dict[str, str], include: re.Pattern[str] | None, exclude: re.Pattern[str] | None, override_suffix: str, no_override: bool) -> None:
-    backend = cast(Backend, context.obj.backend)
+    backend = get_backend(context)
     file_path = file_path or find_variables_file()
 
     variables = load_variables(
@@ -276,7 +287,6 @@ def set(
     override_suffix: str,
     no_override: bool,
 ) -> None:
-    backend = cast(Backend, context.obj.backend)
     file_path = file_path or find_variables_file()
     # Read from stdin if value is "-"
     if variable_value == "-":
@@ -301,7 +311,7 @@ def set(
     final_var = variables.by_name(variable_name)
     if final_var and final_var.visibility == VariableVisibility.SECRET:
         # Encrypt just this variable
-        encrypted_var = encrypt_variable(backend, final_var)
+        encrypted_var = encrypt_variable(get_backend(context), final_var)
         # Replace in list
         variables = Variables([encrypted_var if v.name == variable_name else v for v in variables])
 
@@ -338,7 +348,7 @@ def migrate(
     override_suffix: str,
     no_override: bool,
 ) -> None:
-    from_backend = cast(Backend, context.obj.backend)
+    from_backend = get_backend(context)
     file_path = file_path or find_variables_file()
 
     factories = list_factories()
@@ -364,7 +374,7 @@ def migrate(
 @argument("file_path", type=Path, required=False, default=None)
 @pass_context
 def check(context: Context, file_path: Path | None, override_suffix: str, no_override: bool) -> None:
-    backend = cast(Backend, context.obj.backend)
+    backend = get_backend(context)
     file_path = file_path or find_variables_file()
 
     variables = load_variables(
