@@ -152,6 +152,16 @@ variables -b age encrypt
 variables -b age -c passphrase=mysecret encrypt secrets.yaml
 ```
 
+#### Post-quantum keys
+
+Both classic X25519 keys (`AGE-SECRET-KEY-1...`) and post-quantum hybrid ML-KEM-768 + X25519 keys (`AGE-SECRET-KEY-PQ-1...`) are supported. Post-quantum keys require age >= 1.3.0, where `age-keygen` generates them by default:
+
+```bash
+age-keygen -o variables.key
+```
+
+A warning is displayed when a classic (non post-quantum) key pair is used. Note that values encrypted with a classic key can only be decrypted with that same key.
+
 ### Global Options
 
 ```

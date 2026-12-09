@@ -1,9 +1,10 @@
 from pathlib import Path
 from contextlib import contextmanager
-from subprocess import run
+from subprocess import run, CompletedProcess
 from typing import Generator, TypeAlias
 from loguru import logger
 from textwrap import dedent
+import re
 import sys
 
 from ...files import create_temp_file
@@ -15,6 +16,9 @@ from .passphrase import find_passphrase
 
 
 Config: TypeAlias = KeyPair | Passphrase
+
+
+MINIMUM_POST_QUANTUM_AGE_VERSION = (1, 3, 0)
 
 
 class Age():
@@ -37,6 +41,7 @@ class Age():
             ]
             process = run(command, input=decrypted_value, capture_output=True)
             sys.stderr.buffer.write(process.stderr)
+            check_age_process(process, "encrypt")
             return process.stdout
         
         if isinstance(passphrase := self.config, str):
@@ -52,7 +57,9 @@ class Age():
                 send "$passphrase\r"
                 expect "Confirm passphrase*"
                 send "$passphrase\r"
-                expect eof  
+                expect eof
+                lassign [wait] pid spawn_id os_error exit_code
+                exit $exit_code
             """)
             with create_temp_file(content=decrypted_value) as decrypted_value_file_path:
                 with create_temp_file() as encrypted_value_file_path:
@@ -84,6 +91,7 @@ class Age():
                 ]
                 process = run(command, input=encrypted_value, capture_output=True)
                 sys.stderr.buffer.write(process.stderr)
+                check_age_process(process, "decrypt")
                 return process.stdout
             
         if isinstance(passphrase := self.config, str):
@@ -98,7 +106,9 @@ class Age():
                 expect "Enter passphrase*"
                 send "$passphrase\r"
                 send "\004"
-                expect eof                            
+                expect eof
+                lassign [wait] pid spawn_id os_error exit_code
+                exit $exit_code
             """)
 
             with create_temp_file(content=encrypted_value) as encrypted_value_file_path:
@@ -138,6 +148,39 @@ def parse_config(obj: dict[str, str]) -> Config:
     return config
 
 
+def check_age_process(process: CompletedProcess[bytes], action: str) -> None:
+    if process.returncode != 0:
+        raise Exception(f"Unable to {action} value with age (exit code {process.returncode}).")
+    if not process.stdout:
+        raise Exception(f"Unable to {action} value with age (empty output).")
+
+
+def parse_version(text: str) -> tuple[int, ...] | None:
+    if (match := re.search(r"(\d+)\.(\d+)\.(\d+)", text)) is None:
+        return None
+    return tuple(int(part) for part in match.groups())
+
+
+def check_age_supports_post_quantum() -> None:
+    process = run(["age", "--version"], capture_output=True, text=True)
+    version = parse_version(process.stdout)
+    if version is None:
+        logger.warning("Unable to determine age version from {output!r}", output=process.stdout.strip())
+        return
+    if version < MINIMUM_POST_QUANTUM_AGE_VERSION:
+        expected_version = ".".join(map(str, MINIMUM_POST_QUANTUM_AGE_VERSION))
+        actual_version = ".".join(map(str, version))
+        raise Exception(f"Post-quantum keys require age >= {expected_version}, but age {actual_version} is installed.")
+
+
 @contextmanager
 def create_backend(config: Config) -> Generator[Age, None, None]:
+    if isinstance(key_pair := config, KeyPair):
+        if key_pair.is_post_quantum:
+            check_age_supports_post_quantum()
+        else:
+            logger.warning(
+                "The age key pair is a classic X25519 one, which is not post-quantum. "
+                "Consider generating a post-quantum key pair with `age-keygen` (age >= 1.3.0)."
+            )
     yield Age(config)

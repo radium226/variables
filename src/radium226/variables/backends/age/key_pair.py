@@ -3,13 +3,16 @@ from pathlib import Path
 from re import Pattern
 import re
 from loguru import logger
+from subprocess import run
 import os
 
 from .types import PrivateKey, PublicKey, KeyPair
 
 
 
-PRIVATE_KEY_PATTERN: Pattern = re.compile(r"^(?P<private_key>AGE-SECRET-KEY-[A-Z0-9]+)$")
+# Matches both classic X25519 keys (AGE-SECRET-KEY-1...) and post-quantum
+# hybrid ML-KEM-768 + X25519 keys (AGE-SECRET-KEY-PQ-1...)
+PRIVATE_KEY_PATTERN: Pattern = re.compile(r"^(?P<private_key>AGE-SECRET-KEY-(?:PQ-)?1[A-Z0-9]+)$")
 
 
 
@@ -43,11 +46,25 @@ def load_key_pair(text_or_file_path: str | Path, /) -> KeyPair:
             public_key = match.group("public_key")
         
     assert private_key is not None, "Private key not found in the provided text."
-    assert public_key is not None, "Public key not found in the provided text."
+    if public_key is None:
+        logger.debug("No public key comment found, deriving it from the private key... ")
+        public_key = derive_public_key(private_key)
     return KeyPair(
         private_key=private_key, 
         public_key=public_key
     )
+
+
+def derive_public_key(private_key: PrivateKey) -> PublicKey:
+    process = run(
+        ["age-keygen", "-y"],
+        input=f"{private_key}\n",
+        capture_output=True,
+        text=True,
+    )
+    if process.returncode != 0:
+        raise Exception(f"Unable to derive the public key from the private key: {process.stderr.strip()}")
+    return process.stdout.strip()
 
 
 def find_key_pair() -> KeyPair | None:
